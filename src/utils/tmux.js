@@ -57,4 +57,22 @@ function switchToTmuxSession(sessionName) {
   exec(`tmux switch-client -t "${sessionName}"`, { timeout: 2000 }, () => {});
 }
 
-module.exports = { listTmuxSessions, findTmuxSessionForCwd, switchToTmuxSession };
+/**
+ * Send text + Enter to a tmux session/pane, simulating user keyboard input.
+ * Returns true on success, false if tmux is unavailable or the command fails.
+ */
+function sendKeysToSession(sessionName, text) {
+  try {
+    // Wrap text in single-quotes; escape any single-quotes inside the text
+    const escaped = text.replace(/'/g, "'\\''");
+    execSync(`tmux send-keys -t '${sessionName}' '${escaped}' Enter`, {
+      stdio:   'ignore',
+      timeout: 3000,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+module.exports = { listTmuxSessions, findTmuxSessionForCwd, switchToTmuxSession, sendKeysToSession };

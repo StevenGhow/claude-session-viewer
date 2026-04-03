@@ -11,9 +11,10 @@ function createStatusBar(screen, options) {
 
   function setDefault() {
     bar.setContent(
-      ' {yellow-fg}↑↓{/yellow-fg} select  ' +
-      '{yellow-fg}Enter{/yellow-fg} focus  ' +
-      '{yellow-fg}Tab{/yellow-fg} switch panel  ' +
+      ' {yellow-fg}↑↓/jk{/yellow-fg} select  ' +
+      '{yellow-fg}Enter{/yellow-fg} msgs  ' +
+      '{yellow-fg}a{/yellow-fg} tasks  ' +
+      '{yellow-fg}i{/yellow-fg} reply  ' +
       '{yellow-fg}t{/yellow-fg} tmux  ' +
       '{yellow-fg}r{/yellow-fg} reload  ' +
       '{yellow-fg}g/G{/yellow-fg} scroll  ' +

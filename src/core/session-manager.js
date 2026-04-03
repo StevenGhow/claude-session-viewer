@@ -6,6 +6,7 @@ const { getProjectsDir } = require('../utils/path-utils');
 const { parseJsonlFile, extractSlug, extractCwd, extractLastPrompt, buildMessageList } = require('./jsonl-parser');
 const { aggregateTokens } = require('../utils/token-counter');
 const { detectState } = require('./state-detector');
+const { extractTaskData } = require('./task-extractor');
 
 /**
  * Scan ~/.claude/projects/ and return all sessions.
@@ -56,6 +57,7 @@ function loadAllSessions() {
       const messages = buildMessageList(events);
       const tokens = aggregateTokens(events);
       const { state, detail: stateDetail } = detectState(events, mtimeMs);
+      const tasks = extractTaskData(events);
       // Use cwd basename as project name — more reliable than decoding the folder name,
       // since the folder encoding (-) is ambiguous with hyphens in directory names.
       const projectName = cwd ? path.basename(cwd) : folder;
@@ -73,6 +75,7 @@ function loadAllSessions() {
         tokens,
         mtimeMs,
         messages,
+        tasks,
       });
     }
   }
@@ -115,11 +118,12 @@ function reloadSession(filePath, projectFolder) {
   const messages = buildMessageList(events);
   const tokens = aggregateTokens(events);
   const { state, detail: stateDetail } = detectState(events, mtimeMs);
+  const tasks = extractTaskData(events);
   const projectName = cwd ? path.basename(cwd) : projectFolder;
 
   return {
     sessionId, projectFolder, projectName, filePath,
-    slug, cwd, lastPrompt, state, stateDetail, tokens, mtimeMs, messages,
+    slug, cwd, lastPrompt, state, stateDetail, tokens, mtimeMs, messages, tasks,
   };
 }
 

@@ -8,6 +8,17 @@ const { formatTokens } = require('../utils/token-counter');
 const LINES_PER_SESSION = 3;
 
 /**
+ * Format elapsed milliseconds as a compact age string: "5s", "3m", "2h"
+ */
+function relativeAge(mtimeMs) {
+  const s = Math.floor((Date.now() - mtimeMs) / 1000);
+  if (s < 60)  return s + 's';
+  const m = Math.floor(s / 60);
+  if (m < 60)  return m + 'm';
+  return Math.floor(m / 60) + 'h';
+}
+
+/**
  * Create the left-panel session list as a scrollable box.
  * Multi-line per session: folder name on line 1, slug on line 2.
  * Selection shown with ► arrow — no background color.
@@ -46,13 +57,16 @@ function createSessionList(screen, options) {
       const badgeColor = display.color;
       const badge = `{${badgeColor}-fg}${display.badge}{/${badgeColor}-fg}`;
 
-      // Line 1: ► ● folder-name  12.3k
-      const folderName = session.projectName || session.sessionId.slice(0, 8);
+      // Line 1: ► ● folder-name  12.3k  2m
+      const rawName = session.projectName || session.sessionId.slice(0, 8);
+      // Truncate name to prevent overflow in the 42-col panel
+      const folderName = rawName.length > 18 ? rawName.slice(0, 17) + '…' : rawName;
       const nameStyle = isSelected
         ? `{bold}{white-fg}${folderName}{/white-fg}{/bold}`
         : `{white-fg}${folderName}{/white-fg}`;
       const tokenStyle = `{yellow-fg}${tokenStr}{/yellow-fg}`;
-      lines.push(`${arrow} ${badge} ${nameStyle}  ${tokenStyle}`);
+      const ageStyle   = `{grey-fg}${relativeAge(session.mtimeMs)}{/grey-fg}`;
+      lines.push(`${arrow} ${badge} ${nameStyle}  ${tokenStyle}  ${ageStyle}`);
 
       // Line 2: slug (indented, grey) or blank
       if (session.slug) {
