@@ -21,7 +21,9 @@ function aggregateTokens(messages) {
     cacheRead += usage.cache_read_input_tokens || 0;
   }
 
-  const total = inputTokens + outputTokens + cacheCreation + cacheRead;
+  // total = only billable unique tokens; cache items are sub-counts of input_tokens,
+  // so adding them again would double-count and inflate the figure 5-10×.
+  const total = inputTokens + outputTokens;
   return { inputTokens, outputTokens, cacheCreation, cacheRead, total };
 }
 

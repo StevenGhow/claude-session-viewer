@@ -8,6 +8,7 @@ const { createSessionList } = require('./ui/session-list');
 const { createMessageView } = require('./ui/message-view');
 const { createStatusBar } = require('./ui/status-bar');
 const { createTaskPanel } = require('./ui/task-panel');
+const { createActionPopup } = require('./ui/action-popup');
 
 // Re-evaluate states every 5s so EXECUTING → NEEDS_APPROVAL is caught without a file change
 const STATE_REFRESH_INTERVAL_MS = 5000;
@@ -66,6 +67,8 @@ function run() {
     width:  '100%', height: 1,
   });
 
+  const actionPopup = createActionPopup(screen);
+
   screen.append(header);
   screen.append(sessionList.widget);
   screen.append(messageView.widget);
@@ -76,6 +79,14 @@ function run() {
   let sessions    = [];
   let selectedIdx = 0;
   let focusedPanel = 'list'; // 'list' | 'messages' | 'tasks'
+
+  // Tracks previous state per sessionId to detect transitions.
+  const prevStateMap = new Map();
+  // Sessions currently in ASKING / NEEDS_APPROVAL — shown in the popup.
+  const needsAttentionMap = new Map();
+  // Sessions already surfaced in the popup for their current state entry.
+  // Cleared when a session leaves ASKING/NEEDS_APPROVAL so re-entry re-triggers.
+  const notifiedSet = new Set();
 
   function getSelected() {
     return sessions[selectedIdx] || null;
@@ -125,12 +136,135 @@ function run() {
     renderStatusBar();
   }
 
+  // ── Attention / popup logic ───────────────────────────────────────────────
+
+  const ATTENTION_STATES = new Set(['ASKING', 'NEEDS_APPROVAL']);
+
+  /**
+   * Build the popup callbacks object.  Defined as a function so it always
+   * closes over the latest `focusedPanel` / widget references.
+   */
+  function popupCallbacks() {
+    return {
+      onReply(session) {
+        actionPopup.hide();
+        // Restore focus to list so openReplyBox behaves correctly
+        focusedPanel = 'list';
+        sessionList.widget.focus();
+        openReplyBox(session, () => {
+          // After reply, re-show popup if more sessions still need attention
+          const remaining = [...needsAttentionMap.values()];
+          if (remaining.length > 0) {
+            actionPopup.show(remaining, popupCallbacks());
+          }
+        });
+      },
+      onTmux(session) {
+        if (!session.cwd) {
+          statusBar.setMessage('{red-fg}No cwd info for this session.{/red-fg}', 3000);
+          return;
+        }
+        const tmuxSession = findTmuxSessionForCwd(session.cwd);
+        if (!tmuxSession) {
+          statusBar.setMessage(
+            `{yellow-fg}No tmux session found for: ${escapeMarkup(session.cwd)}{/yellow-fg}`, 3000
+          );
+          return;
+        }
+        statusBar.setMessage(`{green-fg}Switching to tmux: ${escapeMarkup(tmuxSession)}{/green-fg}`, 2000);
+        switchToTmuxSession(tmuxSession);
+        // Remove this session from popup; it will still remain in needsAttentionMap
+        // but we snooze it by marking notified so the popup doesn't auto-reopen.
+        notifiedSet.add(session.sessionId);
+        const remaining = [...needsAttentionMap.values()].filter(
+          s => !notifiedSet.has(s.sessionId)
+        );
+        if (remaining.length === 0) {
+          actionPopup.hide();
+          focusedPanel = 'list';
+          sessionList.widget.focus();
+        } else {
+          actionPopup.update([...needsAttentionMap.values()].filter(
+            s => !notifiedSet.has(s.sessionId)
+          ));
+        }
+      },
+      onDismiss() {
+        // Snooze all currently shown sessions so they don't auto-reopen
+        for (const id of needsAttentionMap.keys()) notifiedSet.add(id);
+        focusedPanel = 'list';
+        sessionList.widget.focus();
+      },
+    };
+  }
+
+  /**
+   * Called after every sessions update.  Detects state transitions into/out of
+   * ASKING / NEEDS_APPROVAL and shows or updates the popup as needed.
+   */
+  function checkAttention() {
+    let hasNew = false;
+
+    for (const session of sessions) {
+      const id = session.sessionId;
+      const prev = prevStateMap.get(id);
+      const curr = session.state;
+
+      if (ATTENTION_STATES.has(curr)) {
+        needsAttentionMap.set(id, session);
+        if (!ATTENTION_STATES.has(prev)) {
+          // Freshly entered — allow popup to surface it again
+          notifiedSet.delete(id);
+          hasNew = true;
+        } else if (prev !== curr) {
+          // Transitioned within attention states (e.g. ASKING → NEEDS_APPROVAL);
+          // re-surface so the popup detail line is refreshed (fix #6).
+          hasNew = true;
+        }
+        // (session data already updated above via needsAttentionMap.set)
+      } else {
+        if (needsAttentionMap.has(id)) {
+          needsAttentionMap.delete(id);
+          notifiedSet.delete(id);
+        }
+      }
+
+      prevStateMap.set(id, curr);
+    }
+
+    // Remove stale sessions no longer in the list
+    for (const id of [...needsAttentionMap.keys()]) {
+      if (!sessions.find(s => s.sessionId === id)) {
+        needsAttentionMap.delete(id);
+        notifiedSet.delete(id);
+      }
+    }
+
+    const attentionList = [...needsAttentionMap.values()];
+
+    if (actionPopup.isVisible()) {
+      // Filter to sessions not snoozed via tmux-switch
+      const visible = attentionList.filter(s => !notifiedSet.has(s.sessionId));
+      actionPopup.update(visible.length > 0 ? visible : []);
+      return;
+    }
+
+    if (hasNew) {
+      const toShow = attentionList.filter(s => !notifiedSet.has(s.sessionId));
+      if (toShow.length > 0) {
+        for (const s of toShow) notifiedSet.add(s.sessionId);
+        actionPopup.show(toShow, popupCallbacks());
+      }
+    }
+  }
+
   // ── Load sessions ─────────────────────────────────────────────────────────
 
   function loadAndRender() {
     sessions = loadAllSessions();
     if (!sessions[selectedIdx] && sessions.length > 0) selectedIdx = 0;
     renderAll();
+    checkAttention();
   }
 
   // ── File watcher ──────────────────────────────────────────────────────────
@@ -158,6 +292,7 @@ function run() {
     }
 
     renderAll();
+    checkAttention();
   }
 
   // ── Sort helper ───────────────────────────────────────────────────────────
@@ -184,6 +319,7 @@ function run() {
     }
     renderList();
     renderStatusBar(); // ASKING time keeps counting — refresh hint
+    checkAttention();
   }, STATE_REFRESH_INTERVAL_MS);
 
   // ── Keyboard: session list panel ──────────────────────────────────────────
@@ -227,14 +363,14 @@ function run() {
   // ── Quick reply (i) ───────────────────────────────────────────────────────
   // Available in list panel; sends text to the session via tmux send-keys.
 
-  function openReplyBox(session) {
+  function openReplyBox(session, onComplete) {
     if (!session) {
       statusBar.setMessage('{yellow-fg}No session selected.{/yellow-fg}', 2000);
       return;
     }
-    if (session.state !== 'ASKING' && session.state !== 'WAITING') {
+    if (session.state !== 'ASKING' && session.state !== 'WAITING' && session.state !== 'NEEDS_APPROVAL') {
       statusBar.setMessage(
-        '{yellow-fg}Reply available for ASKING / WAITING sessions only.{/yellow-fg}', 2500
+        '{yellow-fg}Reply available for ASKING / WAITING / NEEDS_APPROVAL sessions only.{/yellow-fg}', 2500
       );
       return;
     }
@@ -299,6 +435,7 @@ function run() {
 
       focusedPanel = 'list';
       sessionList.widget.focus();
+      if (onComplete) onComplete();
     });
 
     inputBox.on('cancel', () => {
@@ -306,6 +443,7 @@ function run() {
       screen.render();
       focusedPanel = 'list';
       sessionList.widget.focus();
+      if (onComplete) onComplete();
     });
   }
 
@@ -361,6 +499,8 @@ function run() {
   // ── Global keys ───────────────────────────────────────────────────────────
 
   screen.key('tab', () => {
+    // Don't cycle panels while the attention popup owns focus (fix #11)
+    if (actionPopup.isVisible()) return;
     if (focusedPanel === 'list') {
       focusedPanel = 'messages';
       messageView.widget.focus();
@@ -375,6 +515,8 @@ function run() {
   });
 
   screen.key('r', () => {
+    // Don't trigger reload while popup is open — 'r' is also the reply key (fix #11)
+    if (actionPopup.isVisible()) return;
     statusBar.setMessage('{cyan-fg}Reloading...{/cyan-fg}', 1500);
     loadAndRender();
   });

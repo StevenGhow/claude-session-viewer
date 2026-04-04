@@ -30,7 +30,19 @@ const IDLE_THRESHOLD_MS = 5 * 60 * 1000;          // > 5min = idle
  */
 function detectState(events, mtimeMs) {
   const now = Date.now();
-  const ageMs = now - mtimeMs;
+
+  // Use whichever is newer: file mtime or the timestamp on the last event.
+  // This prevents falsely marking a session as IDLE just because the OS
+  // delayed flushing the write — the event data itself carries the true time (fix #7).
+  let lastEventTs = 0;
+  for (let i = events.length - 1; i >= 0; i--) {
+    if (events[i].timestamp) {
+      lastEventTs = new Date(events[i].timestamp).getTime();
+      break;
+    }
+  }
+  const effectiveMtime = Math.max(mtimeMs, lastEventTs);
+  const ageMs = now - effectiveMtime;
 
   // Find last assistant event with content
   let lastAssistant = null;
@@ -46,7 +58,6 @@ function detectState(events, mtimeMs) {
   }
 
   const stopReason = lastAssistant.message.stop_reason;
-  const lastAssistantUuid = lastAssistant.uuid;
 
   // Check if streaming: stop_reason is null (still being written)
   if (stopReason === null) {
@@ -54,32 +65,43 @@ function detectState(events, mtimeMs) {
   }
 
   if (stopReason === 'tool_use') {
-    // Find what tool(s) were called in the last assistant message
     const toolUses = lastAssistant.message.content.filter(c => c.type === 'tool_use');
-    const lastTool = toolUses[toolUses.length - 1];
-
-    // Check if there's a tool_result that follows this assistant message
-    const hasResult = events.some(evt => {
-      if (evt.type !== 'user' || !Array.isArray(evt.message && evt.message.content)) return false;
-      return evt.message.content.some(c => c.type === 'tool_result');
-    });
-
-    // More precise: check if result exists AFTER this assistant message
     const assistantIdx = events.indexOf(lastAssistant);
-    const hasResultAfter = events.slice(assistantIdx + 1).some(evt => {
-      if (evt.type !== 'user' || !Array.isArray(evt.message && evt.message.content)) return false;
-      return evt.message.content.some(c => c.type === 'tool_result');
-    });
 
-    if (!hasResultAfter && lastTool) {
-      if (lastTool.name === 'AskUserQuestion') {
-        const question = lastTool.input && lastTool.input.question;
+    // Collect all tool_result IDs that appear AFTER this assistant message (fix #5)
+    const resultIdsAfter = new Set();
+    for (const evt of events.slice(assistantIdx + 1)) {
+      if (evt.type !== 'user' || !Array.isArray(evt.message && evt.message.content)) continue;
+      for (const c of evt.message.content) {
+        if (c.type === 'tool_result') resultIdsAfter.add(c.tool_use_id);
+      }
+    }
+
+    // Only consider tools whose result hasn't arrived yet
+    const pendingTools = toolUses.filter(t => !resultIdsAfter.has(t.id));
+
+    if (pendingTools.length > 0) {
+      // AskUserQuestion takes priority regardless of position (fix #5)
+      const pendingAsk = pendingTools.find(t => t.name === 'AskUserQuestion');
+      if (pendingAsk) {
+        const question = pendingAsk.input && pendingAsk.input.question;
         return { state: STATES.ASKING, detail: question || null };
       }
-      if (ageMs < TOOL_EXECUTING_THRESHOLD_MS) {
-        return { state: STATES.EXECUTING, detail: lastTool.name };
+
+      const lastPendingTool = pendingTools[pendingTools.length - 1];
+
+      // Use the assistant event's own timestamp for the age calculation so that
+      // file-mtime lag doesn't cause a fast-running tool to flip to NEEDS_APPROVAL
+      // before its 30-second budget is actually exhausted (fix #3).
+      const toolCallTs = lastAssistant.timestamp
+        ? new Date(lastAssistant.timestamp).getTime()
+        : mtimeMs;
+      const toolAgeMs = now - toolCallTs;
+
+      if (toolAgeMs < TOOL_EXECUTING_THRESHOLD_MS) {
+        return { state: STATES.EXECUTING, detail: lastPendingTool.name };
       }
-      return { state: STATES.NEEDS_APPROVAL, detail: lastTool.name };
+      return { state: STATES.NEEDS_APPROVAL, detail: lastPendingTool.name };
     }
   }
 

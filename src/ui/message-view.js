@@ -58,7 +58,7 @@ function renderMessage(msg) {
       }
       if (msg.tokens) {
         const t = msg.tokens;
-        const tokenLine = `in:${formatTokens(t.input_tokens || 0)} out:${formatTokens(t.output_tokens || 0)} cache:${formatTokens((t.cache_read_input_tokens || 0))}`;
+        const tokenLine = `in:${formatTokens(t.input_tokens || 0)} out:${formatTokens(t.output_tokens || 0)} cache-r:${formatTokens(t.cache_read_input_tokens || 0)} cache-c:${formatTokens(t.cache_creation_input_tokens || 0)}`;
         lines.push(`{green-fg}│{/green-fg} {grey-fg}[tokens: ${tokenLine}]{/grey-fg}`);
       }
       lines.push(`{green-fg}└─{/green-fg}`);

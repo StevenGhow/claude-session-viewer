@@ -6,14 +6,19 @@ const path = require('path');
 const CLAUDE_PROJECTS_DIR = path.join(os.homedir(), '.claude', 'projects');
 
 /**
- * Decode folder name back to project path.
- * e.g. "-Users-steven-Develop-projects-my-first-app" → "/Users/steven/Develop/projects/my-first-app"
+ * Decode folder name back to project path (best-effort).
+ * Claude Code encodes every '/' in the project path as '-', so the leading '-' becomes '/'.
+ * e.g. "-home-user-myproject" → "/home/user/myproject"
+ *
+ * ⚠  Ambiguity: hyphens that were part of actual directory names are indistinguishable
+ *    from path separators after encoding.  This function is only a fallback; prefer
+ *    using the `cwd` field extracted from JSONL events wherever it is available (fix #10).
  */
 function folderNameToPath(folderName) {
-  // Replace leading '-' then all '-' with '/' — but hyphens in folder names are ambiguous.
-  // Claude Code encodes '/' as '-', so we restore the leading slash and replace all '-' with '/'.
-  // This is a best-effort decode; actual folder names never contain '/' so this is reliable.
-  return folderName.replace(/-/g, '/');
+  // The folder name always starts with '-' (encoding of the leading '/').
+  // Strip that first '-', then replace all remaining '-' with '/'.
+  const withoutLeading = folderName.startsWith('-') ? folderName.slice(1) : folderName;
+  return '/' + withoutLeading.replace(/-/g, '/');
 }
 
 /**

@@ -74,9 +74,20 @@ function extractLastPrompt(events) {
 function buildMessageList(events) {
   const messages = [];
 
-  // Build a map of tool_use_id → tool name (from assistant messages) for result lookup
+  // Pass 1: collect ALL tool_use id→name mappings before building the message list.
+  // This ensures tool_result entries can always resolve their tool name, even when
+  // the corresponding tool_use appears later in the stream (fix #4).
   const toolUseMap = {};
+  for (const evt of events) {
+    if (evt.type !== 'assistant') continue;
+    const content = evt.message && evt.message.content;
+    if (!Array.isArray(content)) continue;
+    for (const item of content) {
+      if (item.type === 'tool_use' && item.id) toolUseMap[item.id] = item.name;
+    }
+  }
 
+  // Pass 2: build the display message list
   for (const evt of events) {
     // Skip internal/housekeeping events
     if (['permission-mode', 'file-history-snapshot'].includes(evt.type)) continue;
@@ -172,7 +183,6 @@ function buildMessageList(events) {
             });
           }
         } else if (item.type === 'tool_use') {
-          toolUseMap[item.id] = item.name;
           messages.push({
             kind: 'tool_use',
             timestamp: evt.timestamp,

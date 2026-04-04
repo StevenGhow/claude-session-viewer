@@ -17,8 +17,8 @@ function watchSessions(onChange) {
     persistent: true,
     ignoreInitial: true,       // don't fire for existing files at startup
     awaitWriteFinish: {
-      stabilityThreshold: 100, // wait 100ms after last write before emitting
-      pollInterval: 50,
+      stabilityThreshold: 500, // wait 500ms after last write before emitting (fix #8:
+      pollInterval: 100,       // Claude streams in chunks; 100ms was too short)
     },
     depth: 2,                  // projects/folder/file.jsonl — depth 2 is enough
   });
