@@ -73,8 +73,8 @@ function extractAgentCalls(events) {
 
     for (const item of content) {
       if (item.type !== 'tool_use' || item.name !== 'Agent') continue;
-      const prompt = (item.input && item.input.prompt) || '';
-      const subagentType = (item.input && item.input.subagent_type) || 'agent';
+      const prompt = (item.input && item.input.prompt != null ? String(item.input.prompt) : '') || '(no description)';
+      const subagentType = (item.input && item.input.subagent_type != null ? String(item.input.subagent_type) : '') || 'agent';
 
       agents.push({
         id:           item.id,

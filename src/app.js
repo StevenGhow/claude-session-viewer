@@ -216,10 +216,12 @@ function run() {
           // Freshly entered — allow popup to surface it again
           notifiedSet.delete(id);
           hasNew = true;
-        } else {
-          // Already in attention state — update stored session data
-          needsAttentionMap.set(id, session);
+        } else if (prev !== curr) {
+          // Transitioned within attention states (e.g. ASKING → NEEDS_APPROVAL);
+          // re-surface so the popup detail line is refreshed (fix #6).
+          hasNew = true;
         }
+        // (session data already updated above via needsAttentionMap.set)
       } else {
         if (needsAttentionMap.has(id)) {
           needsAttentionMap.delete(id);
@@ -497,6 +499,8 @@ function run() {
   // ── Global keys ───────────────────────────────────────────────────────────
 
   screen.key('tab', () => {
+    // Don't cycle panels while the attention popup owns focus (fix #11)
+    if (actionPopup.isVisible()) return;
     if (focusedPanel === 'list') {
       focusedPanel = 'messages';
       messageView.widget.focus();
@@ -511,6 +515,8 @@ function run() {
   });
 
   screen.key('r', () => {
+    // Don't trigger reload while popup is open — 'r' is also the reply key (fix #11)
+    if (actionPopup.isVisible()) return;
     statusBar.setMessage('{cyan-fg}Reloading...{/cyan-fg}', 1500);
     loadAndRender();
   });
